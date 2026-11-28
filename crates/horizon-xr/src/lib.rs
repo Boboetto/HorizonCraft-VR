@@ -1654,9 +1654,10 @@ fn finish_frame(s: &mut Session, sharpen: bool, queue: &wgpu::Queue) {
         // `HORIZON_XR_FILTER`: `quality`, `sharpen`, `normal` or `none`.
         let filter = match std::env::var("HORIZON_XR_FILTER").as_deref() {
             Ok("sharpen") => Some(xr::sys::CompositionLayerSettingsFlagsFB::QUALITY_SHARPENING),
-            Ok("quality") => Some(xr::sys::CompositionLayerSettingsFlagsFB::QUALITY_SUPER_SAMPLING),
+            Ok("normal") => Some(xr::sys::CompositionLayerSettingsFlagsFB::NORMAL_SUPER_SAMPLING),
             Ok("none") => None,
-            _ => Some(xr::sys::CompositionLayerSettingsFlagsFB::NORMAL_SUPER_SAMPLING),
+            // 1.0's: the Quest 3 looked better with it than with the normal one (1.0.1).
+            _ => Some(xr::sys::CompositionLayerSettingsFlagsFB::QUALITY_SUPER_SAMPLING),
         };
         let settings = xr::sys::CompositionLayerSettingsFB {
             ty: xr::sys::CompositionLayerSettingsFB::TYPE,

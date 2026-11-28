@@ -258,7 +258,9 @@ public class ProfileActivity extends Activity implements View.OnClickListener {
         final Button warpButton = Ui.button(this, "", false);
         final Button colorButton = Ui.button(this, "", false);
         final Button shaderButton = Ui.button(this, "", false);
-        vividOn = vrSetting("contrast", 1.08f) > 1.001f;
+        // 1.0.1 wrote vivid colours for everyone: a file without `colours=` (the player's own
+        // choice, since 1.0.2) goes back to 1.0's natural ones.
+        vividOn = vrSetting("colours", 0) >= 1 && vrSetting("contrast", 1.0f) > 1.001f;
         shaderOn = vrSetting("shader", 0) != 0;
         final boolean[] pace = {vrSetting("pace", 1) != 0};
         msaaOn = vrSetting("msaa", 1) != 0;
@@ -294,7 +296,7 @@ public class ProfileActivity extends Activity implements View.OnClickListener {
                 msaaOn = true;
                 boostOn = true;
                 warpOn = true;
-                vividOn = true;
+                vividOn = false;
                 pace[0] = true;
                 vrScale = qualityScale();
                 applyMode("quality", true);
@@ -912,11 +914,11 @@ public class ProfileActivity extends Activity implements View.OnClickListener {
     }
 
     /** Vivid colours: a touch more contrast and colour in the headset (horizon-vr.txt
-     * `contrast=` and `saturation=`, read by horizon-xr's blit), on by default. */
-    private boolean vividOn = true;
+     * `contrast=` and `saturation=`, read by horizon-xr's blit), off by default (1.0.2). */
+    private boolean vividOn = false;
 
     private String colorLines() {
-        return (vividOn ? "contrast=1.08\nsaturation=1.06\n" : "contrast=1.00\nsaturation=1.00\n")
+        return (vividOn ? "contrast=1.08\nsaturation=1.06\n" : "contrast=1.00\nsaturation=1.00\n") + "colours=1\n"
                 + (shaderOn ? "shader=1\n" : "shader=0\n");
     }
 

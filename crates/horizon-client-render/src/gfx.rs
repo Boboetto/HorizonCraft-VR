@@ -7438,8 +7438,10 @@ impl Renderer {
     /// `HORIZON_XR_REACH=0` keeps the whole distance.
     #[cfg(target_os = "android")]
     fn xr_follow_budget(&mut self, frame_ms: f32) {
+        // Off unless `HORIZON_XR_REACH=1`: on the Quest 3 the terrain and fog closing in
+        // while gliding looked worse than 1.0's few dropped frames.
         static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if *OFF.get_or_init(|| std::env::var("HORIZON_XR_REACH").as_deref() == Ok("0")) {
+        if *OFF.get_or_init(|| std::env::var("HORIZON_XR_REACH").as_deref() != Ok("1")) {
             self.xr_reach = 1.0;
             return;
         }
@@ -13075,7 +13077,14 @@ fn xr_whole_sections() -> bool {
 /// terrain from indirect multi-draws. `HORIZON_XR_FLAT=0` keeps one draw per section.
 fn xr_flat_draws() -> bool {
     #[cfg(target_os = "android")]
-    return horizon_xr::active() && std::env::var("HORIZON_XR_FLAT").as_deref() != Ok("0");
+    return horizon_xr::active()
+        && match std::env::var("HORIZON_XR_FLAT").as_deref() {
+            Ok("1") => true,
+            Ok("0") => false,
+            // Quest 2 and Pro (Adreno 650): water, leaves and plants went missing with the
+            // flat draws (issues #6-#9); one draw per section there, as before 0.3.17.
+            _ => !OLD_ADRENO.get().copied().unwrap_or(false),
+        };
     #[cfg(not(target_os = "android"))]
     {
         fake_xr_fov().is_some() && std::env::var("HORIZON_XR_FLAT").as_deref() == Ok("1")

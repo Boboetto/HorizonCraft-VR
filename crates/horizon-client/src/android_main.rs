@@ -69,12 +69,12 @@ fn android_main(app: AndroidApp) {
             // SAFETY: still before the game starts its threads.
             unsafe { std::env::set_var("HORIZON_XR_SPACEWARP", "0") };
         }
-        // With SpaceWarp the mobs are posed on the CPU: the made-up frames move what the game
-        // tags with its last vertices, and GPU-posed models had none to give, so far mobs
-        // smeared and doubled. `HORIZON_ENTITY_SKIN=1` keeps them on the GPU.
+        // `HORIZON_ENTITY_SKIN=0` with SpaceWarp: the mobs posed on the CPU, so the made-up
+        // frames get their motion (GPU-posed models have none to give: far mobs may smear).
+        // Off by default since 1.0.2: the CPU's cost made the Quest 3 worse than 1.0.
         if !text.lines().any(|l| l.trim() == "spacewarp=0")
             && std::env::var_os("HORIZON_NO_ENTITY_SKIN").is_none()
-            && std::env::var("HORIZON_ENTITY_SKIN").as_deref() != Ok("1")
+            && std::env::var("HORIZON_ENTITY_SKIN").as_deref() == Ok("0")
         {
             // SAFETY: still before the game starts its threads.
             unsafe { std::env::set_var("HORIZON_NO_ENTITY_SKIN", "1") };
@@ -90,6 +90,13 @@ fn android_main(app: AndroidApp) {
             ("saturation", "HORIZON_XR_SATURATION"),
             ("shader", "HORIZON_XR_SHADER"),
         ] {
+            // 1.0.1's launcher wrote vivid colours for everyone; only a file with `colours=`
+            // (the player's choice, since 1.0.2) sets them.
+            if matches!(key, "contrast" | "saturation")
+                && !text.lines().any(|l| l.trim_start().starts_with("colours="))
+            {
+                continue;
+            }
             let value = text
                 .lines()
                 .filter_map(|l| l.split_once('='))

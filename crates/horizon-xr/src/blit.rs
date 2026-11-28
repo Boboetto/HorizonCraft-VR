@@ -329,7 +329,7 @@ fn grade_constants() -> [(&'static str, f64); 2] {
             .filter(|v| (0.5..=2.0).contains(v))
             .unwrap_or(fallback)
     };
-    [("contrast", read("HORIZON_XR_CONTRAST", 1.08)), ("saturation", read("HORIZON_XR_SATURATION", 1.06))]
+    [("contrast", read("HORIZON_XR_CONTRAST", 1.0)), ("saturation", read("HORIZON_XR_SATURATION", 1.0))]
 }
 
 impl Blit {
