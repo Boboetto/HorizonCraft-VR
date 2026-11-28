@@ -89,6 +89,7 @@ fn android_main(app: AndroidApp) {
             ("contrast", "HORIZON_XR_CONTRAST"),
             ("saturation", "HORIZON_XR_SATURATION"),
             ("shader", "HORIZON_XR_SHADER"),
+            ("body", "HORIZON_XR_BODY"),
         ] {
             // 1.0.1's launcher wrote vivid colours for everyone; only a file with `colours=`
             // (the player's choice, since 1.0.2) sets them.

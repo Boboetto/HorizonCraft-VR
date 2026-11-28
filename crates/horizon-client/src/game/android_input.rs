@@ -938,6 +938,123 @@ impl super::Game<'_> {
             self.pad.injected.left = [0.0; 2];
         }
     }
+    /// VR: Vivecraft's body trackers (`HORIZON_XR_BODY=0`, the launcher's "Body gestures",
+    /// turns them off). The standing height is the head's while it rests near it (followed
+    /// slowly; a crouch held over 10 s is taken as the new one: the player sat down).
+    /// - JumpTracker: on the ground, the head 5 cm over it after rising 10 cm in the last
+    ///   quarter second jumps.
+    /// - SneakTracker: the head 40 cm under it sneaks, as long as it stays there.
+    /// - BackpackTracker: a hand at the head's height (within 25 cm), behind it and pointing
+    ///   down: the right one takes the first hotbar slot (again: back to the one before), the
+    ///   left swaps the hands' items. It counts again once the hand is in front or points up.
+    fn xr_posture(&mut self) {
+        use horizon_client::held::Source;
+        use std::time::{Duration, Instant};
+        use winit::keyboard::KeyCode;
+        struct Posture {
+            standing: Option<f32>,
+            heights: Vec<(Instant, f32)>,
+            low_since: Option<Instant>,
+            sneaking: bool,
+            jump_frames: u8,
+            back: [bool; 2],
+            slot_before: Option<usize>,
+        }
+        static STATE: Mutex<Posture> = Mutex::new(Posture {
+            standing: None,
+            heights: Vec::new(),
+            low_since: None,
+            sneaking: false,
+            jump_frames: 0,
+            back: [false; 2],
+            slot_before: None,
+        });
+        static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *OFF.get_or_init(|| std::env::var("HORIZON_XR_BODY").as_deref() == Ok("0")) {
+            return;
+        }
+        let now = Instant::now();
+        let mut st = STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if st.jump_frames > 0 {
+            st.jump_frames -= 1;
+            if st.jump_frames == 0 {
+                self.pad.injected.set(Button::South, false);
+            }
+        }
+        let playing = self.screen == super::Screen::Playing && self.title.is_none();
+        let Some((head_rotation, head)) = horizon_xr::room_head().filter(|_| playing) else {
+            if std::mem::take(&mut st.sneaking) {
+                let _ = self.mapped_key(KeyCode::ShiftLeft, false, false, KeyCode::ShiftLeft, Source::Pad);
+            }
+            st.heights.clear();
+            return;
+        };
+        st.heights.push((now, head.y));
+        st.heights.retain(|(t, _)| now.duration_since(*t) < Duration::from_millis(250));
+        let rose = head.y - st.heights.first().map_or(head.y, |h| h.1);
+        let standing = *st.standing.get_or_insert(head.y);
+        let still = rose.abs() < 0.02;
+        if still && (head.y - standing).abs() < 0.12 {
+            st.standing = Some(standing + (head.y - standing) * 0.02);
+        }
+        let below = standing - head.y;
+        if below > 0.4 {
+            let since = *st.low_since.get_or_insert(now);
+            if now.duration_since(since) > Duration::from_secs(10) {
+                st.standing = Some(head.y);
+                st.low_since = None;
+            }
+        } else {
+            st.low_since = None;
+        }
+        let (on_ground, wet) = self
+            .player
+            .as_ref()
+            .map_or((false, false), |p| (p.ground.on_ground, p.fluids.was_touching_water));
+        let riding = self.riding.is_some();
+        // SneakTracker: on the ground, not riding.
+        let sneak = !riding && on_ground && below > 0.4;
+        if sneak != st.sneaking && (!sneak || !self.keys.held(horizon_client::actions::Action::Sneak)) {
+            st.sneaking = sneak;
+            let _ = self.mapped_key(KeyCode::ShiftLeft, sneak, false, KeyCode::ShiftLeft, Source::Pad);
+        }
+        // JumpTracker.
+        if on_ground && !wet && !riding && !st.sneaking && st.jump_frames == 0 && rose > 0.1 && head.y - standing > 0.05 {
+            self.pad.injected.set(Button::South, true);
+            st.jump_frames = 3;
+            st.heights.clear();
+        }
+        // BackpackTracker (not while the bow draws or the trigger attacks).
+        let busy = BOW_DRAWING.load(std::sync::atomic::Ordering::Relaxed)
+            || horizon_xr::pad().is_some_and(|p| p.triggers[1] > 0.5);
+        let hands = horizon_xr::room_hand_poses();
+        let head_dir = head_rotation * glam::Vec3::NEG_Z;
+        for (i, hand) in [(0, horizon_xr::Hand::RightAim), (1, horizon_xr::Hand::LeftAim)] {
+            let Some((rotation, at)) = hands.and_then(|h| h[hand as usize]) else {
+                continue;
+            };
+            let delta = head - at;
+            let down = (rotation * glam::Vec3::NEG_Z).dot(glam::Vec3::NEG_Y);
+            let along = delta.dot(head_dir);
+            let zone = (head.y - at.y).abs() < 0.25 && along > 0.0 && delta.length() > 0.05 && down > 0.6;
+            if zone && !st.back[i] && !busy {
+                st.back[i] = true;
+                if i == 0 {
+                    let to = if self.selected == 0 { st.slot_before.take().unwrap_or(0) } else {
+                        st.slot_before = Some(self.selected);
+                        0
+                    };
+                    let key = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5,
+                        KeyCode::Digit6, KeyCode::Digit7, KeyCode::Digit8, KeyCode::Digit9][to.min(8)];
+                    let _ = self.key_pressed(key, key);
+                } else {
+                    let _ = self.key_pressed(KeyCode::KeyF, KeyCode::KeyF);
+                }
+            } else if (along < 0.0 && delta.length() > 0.25) || down < 0.0 {
+                st.back[i] = false;
+            }
+        }
+    }
     /// VR: swimming, as Vivecraft's: in water or lava with the stick at rest, hands drawn in
     /// towards the body (the middle between them coming nearer the neck) push the player
     /// out towards where the hands and the head point, as much as they came nearer; the push
@@ -1096,6 +1213,7 @@ impl super::Game<'_> {
             .zip(horizon_xr::head_look().map(|(yaw, pitch, _)| (yaw, pitch)));
         self.xr_swim();
         self.xr_body();
+        self.xr_posture();
         // A swing at a mob first, else the hand's own actions (they track every frame).
         let bow = self.xr_bow();
         let tip = self.xr_right_swing();

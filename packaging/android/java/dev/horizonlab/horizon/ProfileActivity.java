@@ -258,10 +258,12 @@ public class ProfileActivity extends Activity implements View.OnClickListener {
         final Button warpButton = Ui.button(this, "", false);
         final Button colorButton = Ui.button(this, "", false);
         final Button shaderButton = Ui.button(this, "", false);
+        final Button bodyButton = Ui.button(this, "", false);
         // 1.0.1 wrote vivid colours for everyone: a file without `colours=` (the player's own
         // choice, since 1.0.2) goes back to 1.0's natural ones.
         vividOn = vrSetting("colours", 0) >= 1 && vrSetting("contrast", 1.0f) > 1.001f;
         shaderOn = vrSetting("shader", 0) != 0;
+        bodyOn = vrSetting("body", 1) != 0;
         final boolean[] pace = {vrSetting("pace", 1) != 0};
         msaaOn = vrSetting("msaa", 1) != 0;
         boostOn = vrSetting("boost", 1) != 0;
@@ -286,6 +288,7 @@ public class ProfileActivity extends Activity implements View.OnClickListener {
                 warpButton.setText("SpaceWarp: " + (warpOn ? "On" : "Off"));
                 colorButton.setText(Ui.t("Цвета: ", "Colours: ") + (vividOn ? Ui.t("яркие", "vivid") : Ui.t("обычные", "natural")));
                 shaderButton.setText(Ui.t("VR-шейдер: ", "VR shader: ") + (shaderOn ? "On" : "Off"));
+                bodyButton.setText(Ui.t("Жесты телом: ", "Body gestures: ") + (bodyOn ? "On" : "Off"));
                 summary.setText(String.format(java.util.Locale.ROOT,
                         "Quality · %.2fx · 72 Hz · 6 chunks · anisotropic 8x%s", vrScale, msaaOn ? " · MSAA 4x" : ""));
             }
@@ -370,9 +373,21 @@ public class ProfileActivity extends Activity implements View.OnClickListener {
             }
         });
         card.addView(shaderButton, Ui.gap(this, 6));
+        bodyButton.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                bodyOn = !bodyOn;
+                saveVr(vrScale, 72, pace[0]);
+                showVr.run();
+            }
+        });
         card.addView(Ui.text(this, Ui.t(
                 "VR-шейдер: тёплый свет факелов, блики и отражение неба на воде, сияние заката у горизонта, мягкий туман.",
                 "VR shader: warmer torch light, light ripples and the sky's reflection on water, a sunset glow along the horizon, softer fog."),
+                12, Ui.MUTED, false));
+        card.addView(bodyButton, Ui.gap(this, 6));
+        card.addView(Ui.text(this, Ui.t(
+                "Жесты телом (как в Vivecraft): подпрыгните, чтобы прыгнуть, присядьте, чтобы красться; рука за головой берёт первый слот (левая меняет руки). Выключите, если играете сидя.",
+                "Body gestures (as in Vivecraft): jump for real to jump, crouch to sneak; a hand reaching behind your head takes the first hotbar slot (the left one swaps hands). Turn off if you play seated."),
                 12, Ui.MUTED, false));
         card.addView(scaleButton, Ui.gap(this, 6));
         card.addView(Ui.text(this, Ui.t(
@@ -919,11 +934,14 @@ public class ProfileActivity extends Activity implements View.OnClickListener {
 
     private String colorLines() {
         return (vividOn ? "contrast=1.08\nsaturation=1.06\n" : "contrast=1.00\nsaturation=1.00\n") + "colours=1\n"
-                + (shaderOn ? "shader=1\n" : "shader=0\n");
+                + (shaderOn ? "shader=1\n" : "shader=0\n") + (bodyOn ? "body=1\n" : "body=0\n");
     }
 
     /** The VR shader (horizon-vr.txt `shader=`, the game's HORIZON_XR_SHADER), off by default. */
     private boolean shaderOn = false;
+
+    /** Vivecraft's body gestures (horizon-vr.txt `body=`, the game's HORIZON_XR_BODY), on by default. */
+    private boolean bodyOn = true;
 
     /** VR's Application SpaceWarp (horizon-vr.txt `spacewarp=`), on by default. */
     private boolean warpOn = true;

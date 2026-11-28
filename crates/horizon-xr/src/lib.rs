@@ -1473,6 +1473,12 @@ pub fn head_offset() -> Option<Vec3> {
     Some(s.head_offset)
 }
 
+/// The head's pose in the room (LOCAL space, metres): its own movement, without the
+/// player's walking or turning in the game (the body trackers' crouch and jump).
+pub fn room_head() -> Option<(Quat, Vec3)> {
+    xr_state().as_ref()?.session.as_ref()?.head
+}
+
 /// Where the head looks: its yaw and pitch in the world (Minecraft degrees) and its
 /// forward in LOCAL (room) space.
 pub fn head_look() -> Option<(f32, f32, Vec3)> {
