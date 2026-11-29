@@ -10,6 +10,12 @@
 //! touch controls can hide.
 use horizon_client::gamepad::{Button, PadState};
 use std::sync::Mutex;
+/// VR Interact (Vivecraft's): a hand touching a block it can use (`xr_touch`), by trigger
+/// (0 left, 1 right); its trigger uses that block, so the pad gets neither attack nor use.
+static TOUCHING: [std::sync::atomic::AtomicBool; 2] =
+    [std::sync::atomic::AtomicBool::new(false), std::sync::atomic::AtomicBool::new(false)];
+/// Where a touch's use aims (yaw, pitch) while its click goes through (`xr_left_use`).
+static TOUCH_AIM: Mutex<Option<(f32, f32, std::time::Instant)>> = Mutex::new(None);
 use winit::platform::android::activity::input::{Axis, InputEvent, KeyAction, Keycode, MotionAction};
 
 /// `InputDevice.SOURCE_*` bits.
@@ -168,6 +174,13 @@ fn with_touch_controllers(mut pad: PadState, touch: horizon_xr::Pad) -> PadState
         horizon_xr::Pad { triggers: [touch.triggers[0], 0.0], ..touch }
     } else {
         touch
+    };
+    // A hand touching a door, a button or a lever uses it with its trigger (`xr_touch`).
+    let touch = horizon_xr::Pad {
+        triggers: [0, 1].map(|i| {
+            if TOUCHING[i].load(std::sync::atomic::Ordering::Relaxed) { 0.0 } else { touch.triggers[i] }
+        }),
+        ..touch
     };
     // In a menu the triggers click where their controllers point (`xr_pointer`), not the
     // pad, and the right stick scrolls there.
@@ -1055,6 +1068,56 @@ impl super::Game<'_> {
             }
         }
     }
+    /// VR Interact, as Vivecraft's: a controller's tip (8 cm ahead of it) inside a block the
+    /// hand can use (a button, a lever, a wooden door or trapdoor, a fence gate, a note
+    /// block, a repeater, a comparator, a daylight detector, a bell) makes that hand's
+    /// trigger use the block, aimed at the touched point, instead of attacking or placing.
+    fn xr_touch(&mut self) {
+        use std::sync::atomic::Ordering;
+        static HELD: [std::sync::atomic::AtomicBool; 2] =
+            [std::sync::atomic::AtomicBool::new(false), std::sync::atomic::AtomicBool::new(false)];
+        let playing = self.screen == super::Screen::Playing && self.title.is_none();
+        let hands = horizon_xr::last_hands();
+        let eye = self.eye_position();
+        let pad = horizon_xr::pad();
+        for (i, hand) in [(0, horizon_xr::Hand::LeftAim), (1, horizon_xr::Hand::RightAim)] {
+            let tip = hands.and_then(|h| h[hand as usize]).zip(eye).filter(|_| playing).map(|(pose, eye)| {
+                let at = pose.offset + pose.rotation * glam::Vec3::NEG_Z * 0.08;
+                [eye[0] + f64::from(at.x), eye[1] + f64::from(at.y), eye[2] + f64::from(at.z)]
+            });
+            let usable = tip.is_some_and(|t| {
+                let b = t.map(|v| v.floor() as i32);
+                let state = self.world.block(b[0], b[1], b[2]);
+                let name = &*self.res.facts().get(state).name;
+                let name = name.strip_prefix("minecraft:").unwrap_or(name);
+                (name.ends_with("_button")
+                    || name == "lever"
+                    || (name.ends_with("_door") && name != "iron_door")
+                    || (name.ends_with("_trapdoor") && name != "iron_trapdoor")
+                    || name.ends_with("_fence_gate")
+                    || matches!(name, "note_block" | "repeater" | "comparator" | "daylight_detector" | "bell"))
+                    // Inside its outline, 3 cm to spare (a button is thin).
+                    && self.outline_boxes(b).iter().any(|o| (0..3).all(|k| t[k] > o[k] - 0.03 && t[k] < o[k + 3] + 0.03))
+            });
+            let trigger = pad.is_some_and(|p| p.triggers[i] > 0.5);
+            let was = HELD[i].swap(trigger, Ordering::Relaxed);
+            // Touching from before the trigger went down; a held trigger keeps the touch.
+            let touching = usable && (!trigger || TOUCHING[i].load(Ordering::Relaxed));
+            TOUCHING[i].store(touching || (TOUCHING[i].load(Ordering::Relaxed) && trigger), Ordering::Relaxed);
+            if touching && trigger && !was
+                && let (Some(t), Some(eye)) = (tip, eye)
+            {
+                let d = [t[0] - eye[0], t[1] - eye[1], t[2] - eye[2]];
+                let yaw = (-d[0]).atan2(d[2]).to_degrees() as f32;
+                let pitch = (-d[1]).atan2(d[0].hypot(d[2])).to_degrees() as f32;
+                *TOUCH_AIM.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                    Some((yaw, pitch, std::time::Instant::now()));
+                let mut s = shared();
+                s.mouse.push(MouseInput::Button(1, true));
+                s.mouse.push(MouseInput::Button(1, false));
+            }
+        }
+    }
     /// VR: swimming, as Vivecraft's: in water or lava with the stick at rest, hands drawn in
     /// towards the body (the middle between them coming nearer the neck) push the player
     /// out towards where the hands and the head point, as much as they came nearer; the push
@@ -1214,6 +1277,7 @@ impl super::Game<'_> {
         self.xr_swim();
         self.xr_body();
         self.xr_posture();
+        self.xr_touch();
         // A swing at a mob first, else the hand's own actions (they track every frame).
         let bow = self.xr_bow();
         let tip = self.xr_right_swing();
@@ -1382,7 +1446,12 @@ impl super::Game<'_> {
     /// the player turns to it, picks again, uses, and turns back, so the right hand keeps
     /// aiming and attacking meanwhile. Food at the mouth is eaten wherever the hand points.
     pub(super) fn xr_left_use(&mut self, use_now: impl FnOnce(&mut Self)) {
-        let angles = horizon_xr::hand_angles(true)
+        let touched = TOUCH_AIM
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .filter(|t| t.2.elapsed() < std::time::Duration::from_millis(300))
+            .map(|t| (t.0, t.1));
+        let angles = touched.or(horizon_xr::hand_angles(true))
             .filter(|_| {
                 !EATING.load(std::sync::atomic::Ordering::Relaxed)
                     && !THROWING.load(std::sync::atomic::Ordering::Relaxed)
