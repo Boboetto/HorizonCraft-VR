@@ -7828,7 +7828,12 @@ impl Renderer {
         let warp_play = panel == horizon_xr::Panel::Head && !frame.title;
         let teleport = match self.space_warp.as_mut() {
             Some(warp) if warp_play => {
-                warp.track(frame.entities, frame.entity_motion, frame.hand, frame.camera)
+                let views = [0, 1].map(|i| xr_eye_view(&xr.eyes[i], far).view_proj(Mat4::IDENTITY));
+                let jumped = warp.track(frame.entities, frame.entity_motion, frame.hand, frame.camera, views);
+                if let Some(moved) = warp.moved() {
+                    horizon_xr::space_warp_moved(moved);
+                }
+                jumped
             }
             Some(warp) => {
                 warp.reset();

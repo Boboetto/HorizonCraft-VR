@@ -1370,7 +1370,7 @@ impl super::Game<'_> {
             ))
         });
         let aim = aim.filter(|_| playing);
-        let other = other.filter(|_| playing);
+        let other = other.filter(|_| playing && !horizon_xr::controls().one_hand);
         horizon_xr::set_aim_points(if look_left { [aim, other] } else { [other, aim] });
         // Swimming and gliding go where the head looks, every way (up, down, sideways: the
         // left stick's click sprints into a swim, A in the air opens the elytra), and food
@@ -1444,14 +1444,16 @@ impl super::Game<'_> {
     }
     /// VR: a use (the left trigger) goes along the left controller, for that moment only:
     /// the player turns to it, picks again, uses, and turns back, so the right hand keeps
-    /// aiming and attacking meanwhile. Food at the mouth is eaten wherever the hand points.
+    /// aiming and attacking meanwhile. With one hand aiming (the launcher's controls page) it
+    /// goes along the right one as it is, but for what the hand touches. Food at the mouth is eaten wherever the hand points.
     pub(super) fn xr_left_use(&mut self, use_now: impl FnOnce(&mut Self)) {
         let touched = TOUCH_AIM
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .filter(|t| t.2.elapsed() < std::time::Duration::from_millis(300))
             .map(|t| (t.0, t.1));
-        let angles = touched.or(horizon_xr::hand_angles(true))
+        let along_left = || (!horizon_xr::controls().one_hand).then(|| horizon_xr::hand_angles(true)).flatten();
+        let angles = touched.or_else(along_left)
             .filter(|_| {
                 !EATING.load(std::sync::atomic::Ordering::Relaxed)
                     && !THROWING.load(std::sync::atomic::Ordering::Relaxed)
@@ -1478,7 +1480,8 @@ impl super::Game<'_> {
     /// carried stack (clicks outside the window) or else the slot pointed at. In a menu the
     /// right grip puts one item of the carried stack where the pointer is (a right click).
     /// In play the left grip alone swaps the held item with the left hand's (F), both grips
-    /// together show or hide the debug screen (F3).
+    /// together show or hide the debug screen (F3); with `grips=hotbar` (the launcher's
+    /// controls page) the left grip takes the hotbar slot before and the right one the next.
     fn xr_buttons(&mut self) {
         use std::sync::atomic::{AtomicU8, Ordering};
         use winit::keyboard::{KeyCode, ModifiersState};
@@ -1594,7 +1597,17 @@ impl super::Game<'_> {
             self.physical_keys.remove(&KeyCode::F3);
             self.debug_key(KeyCode::F3, KeyAction::Release);
         }
-        if released(4) && playing && chord == 0 {
+        if horizon_xr::controls().grips_hotbar {
+            let step = match (released(4), released(8)) {
+                (true, false) => 8,
+                (false, true) => 1,
+                _ => 0,
+            };
+            if step != 0 && playing && chord == 0 {
+                let from = self.hotbar_presses.last().copied().unwrap_or(self.selected);
+                self.hotbar_presses.push((from + step) % 9);
+            }
+        } else if released(4) && playing && chord == 0 {
             // key.swapOffhand (F): the held item to the left hand and back.
             let _ = self.key_pressed(KeyCode::KeyF, KeyCode::KeyF);
         }

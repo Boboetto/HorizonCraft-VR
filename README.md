@@ -80,6 +80,10 @@ sticks and turn on snap turning.
 | Left / right stick click | sprint / sneak | – |
 | Menu button | pause | – |
 
+More on the **Controls** page: a **stick dead zone** for sticks that drift, **aiming with the right hand only** (the
+left trigger then places and uses where the right hand aims), and **grips for the hotbar** (left grip: previous slot,
+right grip: next slot).
+
 ## Install on the Meta Quest 3, 3S or 2
 
 1. Turn on **developer mode** for your Quest: in the **Meta Horizon** app on your phone → Menu → Devices →

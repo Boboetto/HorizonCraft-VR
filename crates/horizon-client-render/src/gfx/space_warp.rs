@@ -3,13 +3,13 @@
 //! frame.
 //!
 //! A motion vector is where a pixel's point is now minus where it was at the last drawn
-//! frame, both in this frame's NDC: every point is seen through this frame's eye, so the
-//! head's own motion stays out (the runtime takes it from the poses), and both positions
-//! are kept in the headset's LOCAL space, so the player's walking and turning, which move
-//! the world through LOCAL space, are in (`horizon_xr::space_warp_rig`).
+//! frame, each in its own frame's NDC, as Meta's XrSpaceWarp sample draws them: now through
+//! this frame's eye, then through the last frame's, so the head's motion is in with the
+//! player's walking and turning. The runtime takes the head's part out again by the poses;
+//! vectors without it left a late second copy of the picture while the head turned (#3).
 //!
 //! - The world (terrain, sky, what does not move on its own) comes from the eye's depth:
-//!   each pixel's point, where it sat in LOCAL space at the last frame.
+//!   each pixel's point, as the last frame's eye saw it.
 //! - What moves on its own is drawn over it with each vertex's last position: the hands
 //!   and what they hold (the same vertices frame to frame), and the entities the game
 //!   tags with their ids (`Frame::entity_motion`), matched to last frame's by id and shape
@@ -17,7 +17,8 @@
 //!
 //! `HORIZON_XR_SW_FLIPY=0` keeps wgpu's NDC (y up) instead of Vulkan's (y down) in the
 //! vectors, `HORIZON_XR_SW_SCALE` scales them (0 turns the made-up frames into plain
-//! reprojection), for checks on the headset.
+//! reprojection), `HORIZON_XR_SW_HEAD=0` leaves the head's motion out as 1.0.3 did, for
+//! checks on the headset.
 use crate::mesher::Vertex;
 use glam::{DVec3, Mat4, Quat, Vec3};
 use std::collections::HashMap;
@@ -30,6 +31,8 @@ struct Params {
     // This frame's eye: camera-relative world to clip, and back.
     view_proj: mat4x4<f32>,
     inverse_view_proj: mat4x4<f32>,
+    // Last frame's eye: relative to that frame's camera, to clip.
+    then_view_proj: mat4x4<f32>,
     // Last frame's camera-relative point q kept at its LOCAL place: rig * q (relative to
     // this frame's camera).
     rig: mat4x4<f32>,
@@ -111,7 +114,7 @@ fn footprint_depth(uv: vec2<f32>) -> f32 {
     let p = params.inverse_view_proj * ndc;
     let q = vec4<f32>(p.xyz + params.moved.xyz * p.w, p.w);
     var out: WorldOut;
-    out.motion = vector(params.view_proj * p, params.view_proj * (params.rig * q));
+    out.motion = vector(params.view_proj * p, params.then_view_proj * q);
     out.depth = d;
     return out;
 }
@@ -120,13 +123,16 @@ struct ObjectOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) now: vec4<f32>,
     @location(1) then: vec4<f32>,
+    // Where it was then, seen through this frame's eye: its own motion, without the head's.
+    @location(2) still: vec4<f32>,
 };
 
 @vertex fn vs_object(@location(0) position: vec3<f32>, @location(1) previous: vec3<f32>) -> ObjectOut {
     var out: ObjectOut;
     out.clip = params.view_proj * vec4<f32>(position, 1.0);
     out.now = out.clip;
-    out.then = params.view_proj * (params.rig * vec4<f32>(previous, 1.0));
+    out.then = params.then_view_proj * vec4<f32>(previous, 1.0);
+    out.still = params.view_proj * (params.rig * vec4<f32>(previous, 1.0));
     return out;
 }
 
@@ -138,12 +144,13 @@ struct ObjectOut {
     if in.clip.z < stored - (stored * 0.01 + 1e-6) {
         discard;
     }
-    // At most a fifth of the view per drawn frame: a hand swung fast, or a pose matched
+    // Its own motion is at most a fifth of the view per drawn frame: a hand swung fast, or a pose matched
     // wrongly, otherwise streaked across the made-up frames.
     let v = vector(in.now, in.then);
-    let reach = length(v.xy);
+    let own = vector(in.now, in.still);
+    let reach = length(own.xy);
     if reach > 0.4 {
-        return vec4<f32>(v.xyz * (0.4 / reach), 0.0);
+        return vec4<f32>(v.xyz - own.xyz * (1.0 - 0.4 / reach), 0.0);
     }
     return v;
 }
@@ -155,6 +162,7 @@ struct ObjectOut {
 struct Params {
     view_proj: [[f32; 4]; 4],
     inverse_view_proj: [[f32; 4]; 4],
+    then_view_proj: [[f32; 4]; 4],
     rig: [[f32; 4]; 4],
     moved: [f32; 4],
     misc: [f32; 4],
@@ -183,6 +191,11 @@ pub(super) struct SpaceWarp {
     camera: Option<DVec3>,
     /// This frame's camera less the last one's.
     moved: Vec3,
+    /// This frame's eyes (camera-relative world to clip) and the last one's.
+    views: Option<[Mat4; 2]>,
+    then_views: Option<[Mat4; 2]>,
+    /// `HORIZON_XR_SW_HEAD=0` turns it off: the head's motion is in the vectors.
+    head: bool,
     flip_y: bool,
     scale: f32,
     /// `HORIZON_XR_SW_DEPTH`: `centre` or `far` instead of the footprint's nearest depth.
@@ -308,6 +321,9 @@ impl SpaceWarp {
             tracked: HashMap::new(),
             camera: None,
             moved: Vec3::ZERO,
+            views: None,
+            then_views: None,
+            head: std::env::var("HORIZON_XR_SW_HEAD").as_deref() != Ok("0"),
             flip_y: std::env::var("HORIZON_XR_SW_FLIPY").as_deref() != Ok("0"),
             scale: std::env::var("HORIZON_XR_SW_SCALE")
                 .ok()
@@ -326,9 +342,11 @@ impl SpaceWarp {
     }
 
     /// Before the eyes, each drawn frame: this frame's entities (camera-relative, tagged by
-    /// `spans` as `Frame::entity_motion`) and hands, matched to last frame's; `camera`.
+    /// `spans` as `Frame::entity_motion`) and hands, matched to last frame's; `camera`;
+    /// `views`, both eyes' camera-relative world to clip.
     /// Returns whether the camera jumped (a teleport: no frames should be made up).
-    pub(super) fn track(&mut self, entities: &[Vertex], spans: &[(u32, u64)], hands: &[Vertex], camera: DVec3) -> bool {
+    pub(super) fn track(&mut self, entities: &[Vertex], spans: &[(u32, u64)], hands: &[Vertex], camera: DVec3, views: [Mat4; 2]) -> bool {
+        self.then_views = self.views.replace(views);
         self.staged.clear();
         let mut tracked = HashMap::with_capacity(self.tracked.len());
         let mut follow = |id: u64, now: &[Vertex], staged: &mut Vec<MotionVertex>| {
@@ -379,6 +397,14 @@ impl SpaceWarp {
     pub(super) fn reset(&mut self) {
         self.tracked.clear();
         self.camera = None;
+        self.views = None;
+        self.then_views = None;
+    }
+
+    /// The camera's move since the last drawn frame, for the runtime's pose delta
+    /// (`horizon_xr::space_warp_moved`); `None` with the head's motion left out.
+    pub(super) fn moved(&self) -> Option<Vec3> {
+        self.head.then_some(self.moved)
     }
 
     /// Eye `eye`'s motion vectors and depth into `motion` and `target_depth` (the runtime's
@@ -401,6 +427,11 @@ impl SpaceWarp {
         let params = Params {
             view_proj: view_proj.to_cols_array_2d(),
             inverse_view_proj: view_proj.inverse().to_cols_array_2d(),
+            then_view_proj: self
+                .then_views
+                .filter(|_| self.head)
+                .map_or(view_proj * rig, |views| views[eye])
+                .to_cols_array_2d(),
             rig: rig.to_cols_array_2d(),
             moved: [self.moved.x, self.moved.y, self.moved.z, 1.0],
             misc: [
@@ -509,5 +540,10 @@ mod tests {
         let now = ndc(view_proj * p);
         let then = ndc(view_proj * q);
         assert!(now.x > then.x && now.y > then.y, "{now} {then}");
+        // The head turned left with the player still: the point went right in the picture,
+        // and the last frame's own eye finds it where that frame drew it.
+        let turned = projection * Mat4::from_rotation_y(-0.1);
+        let (now, then) = (ndc(turned * p), ndc(projection * p));
+        assert!(now.x > then.x, "{now} {then}");
     }
 }

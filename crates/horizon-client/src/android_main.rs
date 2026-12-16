@@ -111,8 +111,8 @@ fn android_main(app: AndroidApp) {
             }
         }
     }
-    // The launcher's controls page (ProfileActivity): `job=button`, `sticks=swap` and `snap=`
-    // lines in horizon-controls.txt, read by horizon-xr.
+    // The launcher's controls page (ProfileActivity): `job=button`, `sticks=swap`, `snap=`,
+    // `deadzone=`, `aim=right` and `grips=hotbar` lines in horizon-controls.txt, read by horizon-xr.
     if let Ok(text) = std::fs::read_to_string(home.join("horizon-controls.txt"))
         && std::env::var_os("HORIZON_XR_CONTROLS").is_none()
     {

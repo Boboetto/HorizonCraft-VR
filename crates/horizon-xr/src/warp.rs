@@ -4,12 +4,12 @@
 //! This module owns the runtime's side: the motion vector and depth swapchains (at the
 //! size the runtime recommends), handing their images to the renderer for each eye
 //! (`acquire`, `release`), and the info chained to each eye's projection view (`info`).
-//! The renderer fills them (gfx/space_warp.rs): the vectors are each point's motion in
-//! the headset's LOCAL space since the last drawn frame (the world's under the player's
-//! walking and turning, the hands', the mobs'), without the head's own motion, which the
-//! runtime takes from the poses.
+//! The renderer fills them (gfx/space_warp.rs): the vectors are each point's motion on the
+//! picture since the last drawn frame, the head's motion included; the player's walking and
+//! turning are told apart from it by `delta` (`appSpaceDeltaPose`).
 use crate::blit::EyeChain;
 use ash::vk;
+use glam::{Quat, Vec3};
 use openxr as xr;
 
 /// Colour format of the motion vectors: signed 16-bit floats, as the runtime asks.
@@ -30,6 +30,18 @@ pub struct SpaceWarp {
     pub range: (f32, f32),
     /// The runtime should not make up frames from this one (a teleport, a menu).
     pub skip: bool,
+    /// LOCAL space's move through the game's world since the last drawn frame
+    /// (`app_space_delta`): the player's walking and turning, not the head's.
+    pub delta: (Quat, Vec3),
+}
+
+/// `Inv(LOCAL's pose in the world then) * LOCAL's pose in the world now`, as Meta's sample
+/// makes `appSpaceDeltaPose`. A LOCAL point `p` is at `camera + body * (p - at)` in the
+/// world; `then` and `now` are `(body, at)`, `moved` the camera's move between them.
+pub fn app_space_delta(then: (Quat, Vec3), now: (Quat, Vec3), moved: Vec3) -> (Quat, Vec3) {
+    let back = then.0.inverse();
+    let turn = (back * now.0).normalize();
+    (turn, back * moved - turn * now.1 + then.1)
 }
 
 impl SpaceWarp {
@@ -76,6 +88,7 @@ impl SpaceWarp {
             acquired: [false; 2],
             range: (1000.0, 0.05),
             skip: false,
+            delta: (Quat::IDENTITY, Vec3::ZERO),
         })
     }
 
@@ -129,13 +142,34 @@ impl SpaceWarp {
                 xr::sys::CompositionLayerSpaceWarpInfoFlagsFB::EMPTY
             },
             motion_vector_sub_image: sub(&self.motion[eye]),
-            // The player's walking and turning are in the motion vectors themselves.
-            app_space_delta_pose: xr::Posef::IDENTITY,
+            app_space_delta_pose: crate::pose(self.delta.0, self.delta.1),
             depth_sub_image: sub(&self.depth[eye]),
             min_depth: 0.0,
             max_depth: 1.0,
             near_z: self.range.0,
             far_z: self.range.1,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A LOCAL point now, taken back by the delta, is at the same world place seen from the
+    /// last frame's LOCAL space.
+    #[test]
+    fn the_delta_joins_both_frames_local_spaces() {
+        let then = (Quat::from_rotation_y(0.3), Vec3::new(0.1, 1.6, -0.2));
+        let now = (Quat::from_rotation_y(0.5), Vec3::new(0.2, 1.5, 0.1));
+        let moved = Vec3::new(0.4, 0.0, -0.7);
+        let (turn, offset) = app_space_delta(then, now, moved);
+        let p = Vec3::new(1.0, 2.0, -3.0);
+        let world_now = moved + now.0 * (p - now.1);
+        let world_then = then.0 * (turn * p + offset - then.1);
+        assert!((world_now - world_then).length() < 1e-4, "{world_now} {world_then}");
+        // Nothing moved: no delta, whatever the head does.
+        let (turn, offset) = app_space_delta(then, then, Vec3::ZERO);
+        assert!(turn.angle_between(Quat::IDENTITY) < 1e-3 && offset.length() < 1e-5);
     }
 }

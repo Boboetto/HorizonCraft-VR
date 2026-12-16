@@ -229,6 +229,8 @@ struct Session {
     /// The player's rig at the last drawn frame: LOCAL to world's rotation (the body's
     /// turn) and the LOCAL point the game's camera sits at (the head less the lean).
     warp_rig: Option<(Quat, Vec3)>,
+    /// `warp_rig` at the last drawn frame.
+    warp_then_rig: Option<(Quat, Vec3)>,
     /// From the last drawn frame to this one: where a point fixed in the world at `q`
     /// (relative to the last frame's camera) would be now, kept at its LOCAL place,
     /// is `rotation * q + offset` relative to this frame's camera (`space_warp_rig`).
@@ -436,6 +438,12 @@ pub struct Controls {
     pub swap_sticks: bool,
     /// Degrees a snap turn turns; 0 turns smoothly.
     pub snap: f32,
+    /// How far (0..1) a stick moves before it counts, for worn sticks that drift.
+    pub dead_zone: f32,
+    /// The left trigger uses where the right hand aims, as the mouse does on a PC.
+    pub one_hand: bool,
+    /// In play the grips pick the hotbar slot before and after.
+    pub grips_hotbar: bool,
 }
 
 /// The names `HORIZON_XR_CONTROLS` uses for the buttons, in `Controls::buttons` order.
@@ -443,7 +451,7 @@ pub const BUTTON_NAMES: [&str; 8] = ["a", "b", "x", "y", "lstick", "rstick", "lg
 
 impl Default for Controls {
     fn default() -> Self {
-        Self { buttons: [0, 1, 2, 3, 4, 5, 6, 7], swap_sticks: false, snap: 0.0 }
+        Self { buttons: [0, 1, 2, 3, 4, 5, 6, 7], swap_sticks: false, snap: 0.0, dead_zone: 0.0, one_hand: false, grips_hotbar: false }
     }
 }
 
@@ -459,6 +467,9 @@ impl Controls {
             match key.trim() {
                 "sticks" => c.swap_sticks = value.trim() == "swap",
                 "snap" => c.snap = value.trim().parse::<f32>().unwrap_or(0.0).clamp(0.0, 90.0),
+                "deadzone" => c.dead_zone = value.trim().parse::<f32>().unwrap_or(0.0).clamp(0.0, 60.0) / 100.0,
+                "aim" => c.one_hand = value.trim() == "right",
+                "grips" => c.grips_hotbar = value.trim() == "hotbar",
                 job => {
                     if let (Some(job), Some(button)) = (index(job), index(value)) {
                         c.buttons[job] = button;
@@ -482,6 +493,16 @@ impl Controls {
             pad.right_grip,
         ];
         let job = |i: usize| physical[self.buttons[i]];
+        // Past the dead zone the stick starts from nothing again, up to all the way.
+        let live = |stick: [f32; 2]| {
+            let reach = stick[0].hypot(stick[1]);
+            if reach <= self.dead_zone || reach == 0.0 {
+                return [0.0; 2];
+            }
+            let scale = ((reach - self.dead_zone) / (1.0 - self.dead_zone)).min(1.0) / reach.min(1.0);
+            stick.map(|v| v * scale)
+        };
+        let pad = Pad { left: live(pad.left), right: live(pad.right), ..pad };
         let (left, right) = if self.swap_sticks { (pad.right, pad.left) } else { (pad.left, pad.right) };
         Pad {
             a: job(0),
@@ -499,7 +520,8 @@ impl Controls {
     }
 }
 
-fn controls() -> &'static Controls {
+/// The player's button layout (the launcher's controls page).
+pub fn controls() -> &'static Controls {
     static CONTROLS: OnceLock<Controls> = OnceLock::new();
     CONTROLS.get_or_init(|| {
         let c = Controls::parse(&std::env::var("HORIZON_XR_CONTROLS").unwrap_or_default());
@@ -1017,6 +1039,7 @@ fn start_session(xr: &Xr, device: &wgpu::Device, raw_device: vk::Device) -> Resu
         pending: None,
         warp,
         warp_rig: None,
+        warp_then_rig: None,
         warp_delta: None,
         pending_turn: None,
         eye_drawn: [false; 2],
@@ -1184,8 +1207,9 @@ pub fn begin_frame() -> Option<FrameViews> {
         s.warp_delta = s.warp_rig.map(|(then_body, then_at)| {
             (body * then_body.inverse(), body * (then_at - rig.1))
         });
-        s.warp_rig = Some(rig);
+        s.warp_then_rig = s.warp_rig.replace(rig);
         if let Some(warp) = &mut s.warp {
+            warp.delta = (Quat::IDENTITY, Vec3::ZERO);
             warp.filled = [false; 2];
             warp.skip = s.menu_open;
         }
@@ -2239,6 +2263,18 @@ pub fn space_warp_rig() -> Option<(Quat, Vec3)> {
     xr_state().as_ref()?.session.as_ref()?.warp_delta
 }
 
+/// The game's camera went `moved` (world axes) since the last drawn frame: with the body's
+/// turn, how the runtime tells the player's motion from the head's (`warp::app_space_delta`).
+pub fn space_warp_moved(moved: Vec3) {
+    let mut guard = xr_state();
+    let Some(s) = guard.as_mut().and_then(|x| x.session.as_mut()) else {
+        return;
+    };
+    if let (Some(then), Some(now), Some(warp)) = (s.warp_then_rig, s.warp_rig, s.warp.as_mut()) {
+        warp.delta = warp::app_space_delta(then, now, moved);
+    }
+}
+
 /// Eye `eye`'s motion vector and depth images for this frame, until `space_warp_release`.
 pub fn space_warp_acquire(eye: usize) -> Option<(wgpu::TextureView, wgpu::TextureView)> {
     let mut guard = xr_state();
@@ -2275,6 +2311,10 @@ mod tests {
         assert_eq!(c.snap, 45.0);
         assert_eq!(c.buttons[7], 7);
         assert_eq!(super::Controls::parse(""), super::Controls::default());
+        let c = super::Controls::parse("deadzone=25,aim=right,grips=hotbar");
+        assert!(c.one_hand && c.grips_hotbar);
+        let drift = c.apply(super::Pad { left: [0.2, 0.0], right: [0.0, 1.0], ..Default::default() });
+        assert_eq!((drift.left, drift.right), ([0.0; 2], [0.0, 1.0]));
     }
 
     use super::*;

@@ -721,12 +721,18 @@ public class ProfileActivity extends Activity implements View.OnClickListener {
         final int[] buttons = {0, 1, 2, 3, 4, 5, 6, 7};
         final boolean[] swap = {false};
         final int[] snap = {0};
+        final int[] dead = {0};
+        final boolean[] oneHand = {false};
+        final boolean[] gripSlots = {false};
         try {
             for (String line : new String(Files.readAllBytes(controlsFile().toPath()), StandardCharsets.UTF_8).split("\n")) {
                 String[] kv = line.trim().split("=", 2);
                 if (kv.length != 2) continue;
                 if (kv[0].equals("sticks")) swap[0] = kv[1].trim().equals("swap");
                 else if (kv[0].equals("snap")) snap[0] = Integer.parseInt(kv[1].trim());
+                else if (kv[0].equals("deadzone")) dead[0] = Integer.parseInt(kv[1].trim());
+                else if (kv[0].equals("aim")) oneHand[0] = kv[1].trim().equals("right");
+                else if (kv[0].equals("grips")) gripSlots[0] = kv[1].trim().equals("hotbar");
                 else {
                     int job = java.util.Arrays.asList(BUTTON_KEYS).indexOf(kv[0].trim());
                     int button = java.util.Arrays.asList(BUTTON_KEYS).indexOf(kv[1].trim());
@@ -754,6 +760,9 @@ public class ProfileActivity extends Activity implements View.OnClickListener {
         final Button[] choice = new Button[jobs.length];
         final Button swapButton = Ui.button(this, "", false);
         final Button snapButton = Ui.button(this, "", false);
+        final Button deadButton = Ui.button(this, "", false);
+        final Button aimButton = Ui.button(this, "", false);
+        final Button gripButton = Ui.button(this, "", false);
         final Runnable save = new Runnable() {
             public void run() {
                 StringBuilder out = new StringBuilder();
@@ -762,6 +771,9 @@ public class ProfileActivity extends Activity implements View.OnClickListener {
                 }
                 if (swap[0]) out.append("sticks=swap\n");
                 if (snap[0] > 0) out.append("snap=").append(snap[0]).append('\n');
+                if (dead[0] > 0) out.append("deadzone=").append(dead[0]).append('\n');
+                if (oneHand[0]) out.append("aim=right\n");
+                if (gripSlots[0]) out.append("grips=hotbar\n");
                 try {
                     write(controlsFile(), out.toString().getBytes(StandardCharsets.UTF_8));
                 } catch (Exception e) {
@@ -777,6 +789,15 @@ public class ProfileActivity extends Activity implements View.OnClickListener {
                 snapButton.setText(snap[0] == 0
                         ? Ui.t("Поворот: плавный", "Turning: smooth")
                         : Ui.t("Поворот: рывком ", "Turning: snap ") + snap[0] + "°");
+                deadButton.setText(dead[0] == 0
+                        ? Ui.t("Мёртвая зона стиков: обычная", "Stick dead zone: normal")
+                        : Ui.t("Мёртвая зона стиков: ", "Stick dead zone: ") + dead[0] + "%");
+                aimButton.setText(oneHand[0]
+                        ? Ui.t("Прицел: только правая рука", "Aiming: right hand only")
+                        : Ui.t("Прицел: каждая рука своя", "Aiming: each hand its own"));
+                gripButton.setText(gripSlots[0]
+                        ? Ui.t("Хваты в игре: слоты панели", "Grips in play: hotbar slots")
+                        : Ui.t("Хваты в игре: смена рук", "Grips in play: swap hands"));
             }
         };
         for (int i = 0; i < jobs.length; i++) {
@@ -826,12 +847,52 @@ public class ProfileActivity extends Activity implements View.OnClickListener {
                 "Поворот рывком меньше укачивает: стик в сторону поворачивает сразу на шаг.",
                 "Snap turning is easier on the stomach: the stick pushed aside turns at once by the step."),
                 12, Ui.MUTED, false));
+        deadButton.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                int[] steps = {0, 15, 25, 35, 50};
+                int at = 0;
+                for (int i = 0; i < steps.length; i++) if (steps[i] == dead[0]) at = i;
+                dead[0] = steps[(at + 1) % steps.length];
+                save.run();
+            }
+        });
+        box.addView(deadButton, Ui.gap(this, 8));
+        box.addView(Ui.text(this, Ui.t(
+                "Если стик «плывёт» сам по себе, увеличьте зону, пока персонаж не остановится.",
+                "For sticks that drift: raise it until you stop moving on your own."),
+                12, Ui.MUTED, false));
+        Ui.section(box, Ui.t("Руки", "Hands"));
+        aimButton.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                oneHand[0] = !oneHand[0];
+                save.run();
+            }
+        });
+        box.addView(aimButton, Ui.gap(this, 4));
+        box.addView(Ui.text(this, Ui.t(
+                "Только правая: левый курок ставит блоки туда, куда целится правая рука.",
+                "Right hand only: the left trigger places and uses where the right hand aims."),
+                12, Ui.MUTED, false));
+        gripButton.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                gripSlots[0] = !gripSlots[0];
+                save.run();
+            }
+        });
+        box.addView(gripButton, Ui.gap(this, 8));
+        box.addView(Ui.text(this, Ui.t(
+                "Слоты панели: левый хват — предыдущий слот, правый — следующий. Руки тогда меняет левая рука за головой (жесты тела).",
+                "Hotbar slots: left grip takes the previous slot, right grip the next. Swap hands by reaching behind your head with the left hand (body gestures)."),
+                12, Ui.MUTED, false));
         final Button reset = Ui.button(this, Ui.t("Вернуть управление по умолчанию", "Restore the default controls"), false);
         reset.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 for (int i = 0; i < buttons.length; i++) buttons[i] = i;
                 swap[0] = false;
                 snap[0] = 0;
+                dead[0] = 0;
+                oneHand[0] = false;
+                gripSlots[0] = false;
                 save.run();
             }
         });
