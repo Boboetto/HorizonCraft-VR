@@ -127,6 +127,16 @@ Apache 2.0). For the first start to prepare the game data on the headset, set `H
 `exporters/` from `horizon-prepare compile-exporters`). The VR code is in `crates/horizon-xr`, the renderer's `render_xr` and
 `crates/horizon-client/src/game/android_input.rs`.
 
+## ☕ Support
+
+This project is free and made in my spare time. If it helped you, a donation keeps me updating it to new Minecraft versions, fixing it on the Quest and starting new projects:
+
+<a href="https://paypal.me/JuanEbbasta"><img src="https://img.shields.io/badge/Donate-PayPal-00457C?style=for-the-badge&logo=paypal&logoColor=white" alt="Donate with PayPal"></a>
+
+A ⭐ or a bug report with logs helps too. Thank you! 💜
+
+🇮🇹 Ti è stato utile? Puoi supportarmi su [paypal.me/JuanEbbasta](https://paypal.me/JuanEbbasta).
+
 ## Credits
 
 - **Horizon**, Minecraft: Java Edition rewritten in Rust, by its authors (MIT)
