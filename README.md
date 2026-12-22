@@ -127,6 +127,16 @@ Apache 2.0). For the first start to prepare the game data on the headset, set `H
 `exporters/` from `horizon-prepare compile-exporters`). The VR code is in `crates/horizon-xr`, the renderer's `render_xr` and
 `crates/horizon-client/src/game/android_input.rs`.
 
+## ☕ Support
+
+This project is free and made in my spare time. If it helped you, a donation keeps me updating it to new Minecraft versions, fixing it on the Quest and starting new projects:
+
+<a href="https://paypal.me/jebbasta/5USD"><img src="https://img.shields.io/badge/Donate-%245-00457C?style=for-the-badge&logo=paypal&logoColor=white" alt="Donate $5"></a> <a href="https://paypal.me/jebbasta/10USD"><img src="https://img.shields.io/badge/Donate-%2410-00457C?style=for-the-badge&logo=paypal&logoColor=white" alt="Donate $10"></a> <a href="https://paypal.me/jebbasta/15USD"><img src="https://img.shields.io/badge/Donate-%2415-00457C?style=for-the-badge&logo=paypal&logoColor=white" alt="Donate $15"></a> <a href="https://paypal.me/jebbasta"><img src="https://img.shields.io/badge/Any%20amount-PayPal-0079C1?style=for-the-badge&logo=paypal&logoColor=white" alt="Donate any amount"></a>
+
+A ⭐ or a bug report with logs helps too. Thank you! 💜
+
+🇮🇹 Ti è stato utile? Puoi supportarmi su [paypal.me/jebbasta](https://paypal.me/jebbasta).
+
 ## Credits
 
 - **Horizon**, Minecraft: Java Edition rewritten in Rust, by its authors (MIT)
